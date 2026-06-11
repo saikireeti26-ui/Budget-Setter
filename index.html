@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🇮🇳 INR Budget Setter - Smart Monthly Finance Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/recharts/umd/Recharts.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; color: #1e293b; }
+        .glass { background: rgba(255, 255, 255, 0.8); backdrop-filter: blur(8px); }
+        .nav-item-active { background-color: #4f46e5; color: white; }
+        .nav-item-inactive { color: #64748b; }
+        .nav-item-inactive:hover { background-color: #f1f5f9; color: #1e293b; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        .animate-in { animation: fadeIn 0.4s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useCallback } = React;
+        const { 
+            PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer 
+        } = Recharts;
+
+        // --- Config ---
+        const API_URL = 'http://localhost:4000/api';
+
+        // --- Helper: INR Formatter ---
+        const formatINR = (amount) => {
+            return new Intl.NumberFormat('en-IN', {
+                style: 'currency',
+                currency: 'INR',
+                maximumFractionDigits: 0,
+            }).format(amount);
+        };
+
+        // --- Components ---
+        const SidebarItem = ({ icon, label, active, onClick }) => (
+            <button 
+                onClick={onClick}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 ${
+                    active ? 'nav-item-active shadow-lg shadow-indigo-100' : 'nav-item-inactive'
+                }`}
+            >
+                <i data-lucide={icon} className="w-5 h-5"></i>
+                <span className="font-medium">{label}</span>
+            </button>
+        );
+
+        const App = () => {
+            const [view, setView] = useState('home'); // home, auth, dashboard, transactions, planner
+            const [user, setUser] = useState(null);
+            const [token, setToken] = useState(localStorage.getItem('token'));
+            const [transactions, setTransactions] = useState([]);
+            const [budgetData, setBudgetData] = useState(null);
+            const [authMode, setAuthMode] = useState('login'); // login or register
+            const [authForm, setAuthForm] = useState({ email: '', password: '' });
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState(null);
+
+            // Fetch data from API
+            const fetchData = useCallback(async () => {
+                if (!token) return;
+                try {
+                    const txRes = await fetch(`${API_URL}/transactions`, {
+                        headers: { 'Authorization': `Bearer ${token}` }
+                    });
+                    const txData = await txRes.json();
+                    setTransactions(txData);
+
+                    const month = new Date().toISOString().slice(0, 7); // YYYY-MM
+                    const budgetRes = await fetch(`${API_URL}/budget?month=${month}`, {
+                        headers: { 'Authorization': `Bearer ${token}` }
+                    });
+                    if (budgetRes.ok) {
+                        const bData = await budgetRes.json();
+                        setBudgetData(bData);
+                    } else {
+                        // If no budget, generate one
+                        await fetch(`${API_URL}/budget/generate`, {
+                            method: 'POST',
+                            headers: { 
+                                'Authorization': `Bearer ${token}`,
+                                'Content-Type': 'application/json'
+                            },
+                            body: JSON.stringify({ month })
+                        });
+                        const bRes = await fetch(`${API_URL}/budget?month=${month}`, {
+                            headers: { 'Authorization': `Bearer ${token}` }
+                        });
+                        const bData = await bRes.json();
+                        setBudgetData(bData);
+                    }
+                } catch (e) {
+                    console.error("Fetch error", e);
+                }
+            }, [token]);
+
+            useEffect(() => {
+                if (token) {
+                    fetchData();
+                    setView('dashboard');
+                }
+                setTimeout(() => lucide.createIcons(), 500);
+            }, [token, fetchData]);
+
+            useEffect(() => {
+                lucide.createIcons();
+            }, [view, transactions, budgetData]);
+
+            // --- Auth Handlers ---
+            const handleAuth = async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                setError(null);
+                try {
+                    const endpoint = authMode === 'login' ? 'login' : 'register';
+                    const res = await fetch(`${API_URL}/auth/${endpoint}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(authForm)
+                    });
+                    const data = await res.json();
+                    if (res.ok) {
+                        if (authMode === 'login') {
+                            setToken(data.access_token);
+                            localStorage.setItem('token', data.access_token);
+                        } else {
+                            setAuthMode('login');
+                            alert("Registered successfully! Please login.");
+                        }
+                    } else {
+                        setError(data.msg);
+                    }
+                } catch (e) {
+                    setError("Network error. Is the backend running?");
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const handleLogout = () => {
+                setToken(null);
+                localStorage.removeItem('token');
+                setView('home');
+            };
+
+            // --- File Upload Handler ---
+            const handleFileUpload = async (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                const formData = new FormData();
+                formData.append('file', file);
+
+                setLoading(true);
+                try {
+                    const res = await fetch(`${API_URL}/upload`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${token}` },
+                        body: formData
+                    });
+                    if (res.ok) {
+                        alert("Transactions uploaded successfully!");
+                        fetchData();
+                    } else {
+                        const data = await res.json();
+                        alert(data.msg);
+                    }
+                } catch (e) {
+                    alert("Upload failed.");
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            // --- Sub-Views ---
+
+            const AuthView = () => (
+                <div className="max-w-md mx-auto py-12 px-6 bg-white rounded-3xl shadow-sm border border-gray-100 animate-in">
+                    <h2 className="text-3xl font-bold mb-6 text-center">{authMode === 'login' ? 'Login' : 'Create Account'}</h2>
+                    <form onSubmit={handleAuth} className="space-y-4">
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                            <input 
+                                type="email" 
+                                required
+                                className="w-full px-4 py-2 bg-gray-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                                value={authForm.email}
+                                onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+                            <input 
+                                type="password" 
+                                required
+                                className="w-full px-4 py-2 bg-gray-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                                value={authForm.password}
+                                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                            />
+                        </div>
+                        {error && <p className="text-rose-500 text-sm">{error}</p>}
+                        <button 
+                            type="submit" 
+                            disabled={loading}
+                            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-all disabled:opacity-50"
+                        >
+                            {loading ? 'Processing...' : (authMode === 'login' ? 'Login' : 'Sign Up')}
+                        </button>
+                    </form>
+                    <button 
+                        onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
+                        className="w-full mt-4 text-sm text-indigo-600 font-medium"
+                    >
+                        {authMode === 'login' ? "Don't have an account? Sign Up" : "Already have an account? Login"}
+                    </button>
+                </div>
+            );
+
+            const HomeView = () => (
+                <div className="max-w-4xl mx-auto py-12 px-6 text-center animate-in">
+                    <div className="inline-flex items-center gap-2 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-full font-semibold text-sm mb-6 border border-indigo-100">
+                        <i data-lucide="sparkles" className="w-4 h-4"></i>
+                        The Smarter Way to Budget in India
+                    </div>
+                    <h1 className="text-5xl md:text-6xl font-extrabold text-gray-900 mb-6 tracking-tight leading-tight">
+                        Master Your Salary with <span className="text-indigo-600">INR Budget Setter</span>
+                    </h1>
+                    <p className="text-xl text-gray-600 mb-10 max-w-2xl mx-auto leading-relaxed">
+                        Upload your bank statement and get a professional budget based on your real spending. 
+                        No manual entry, no hidden fees, just smart insights.
+                    </p>
+                    
+                    <div className="flex flex-col md:flex-row items-center justify-center gap-4 mb-16">
+                        <button 
+                            onClick={() => setView('auth')}
+                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-4 rounded-2xl transition-all inline-flex items-center gap-3 font-bold shadow-xl shadow-indigo-100 hover:-translate-y-1"
+                        >
+                            <i data-lucide="zap" className="w-6 h-6"></i>
+                            Get Started Free
+                        </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                        {[
+                            { icon: 'shield-check', title: 'Private & Secure', desc: 'All data is stored in your private account. Industry-standard encryption.' },
+                            { icon: 'zap', title: 'Auto-Categorize', desc: 'Smart detection of UPI, Rent, Zomato, Swiggy, and more in ₹.' },
+                            { icon: 'bar-chart-3', title: '55/20/25 Rule', desc: 'Adapted for the Indian lifestyle to help you save more every month.' }
+                        ].map((feat, i) => (
+                            <div key={i} className="bg-white p-8 rounded-3xl border border-gray-100 shadow-sm text-left">
+                                <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center mb-4">
+                                    <i data-lucide={feat.icon} className="w-6 h-6"></i>
+                                </div>
+                                <h3 className="font-bold text-xl mb-2">{feat.title}</h3>
+                                <p className="text-gray-500 leading-relaxed">{feat.desc}</p>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+
+            const DashboardView = () => {
+                if (!budgetData) return <div className="text-center py-20">Loading budget data...</div>;
+
+                const pieData = [
+                    { name: 'Needs', value: budgetData.spent_needs, color: '#4f46e5' },
+                    { name: 'Wants', value: budgetData.spent_wants, color: '#f59e0b' },
+                    { name: 'Savings/Left', value: Math.max(0, budgetData.income - budgetData.spent_needs - budgetData.spent_wants), color: '#10b981' }
+                ];
+                const barData = [
+                    { name: 'Target', Needs: budgetData.needs_target, Wants: budgetData.wants_target, Savings: budgetData.savings_target },
+                    { name: 'Actual', Needs: budgetData.spent_needs, Wants: budgetData.spent_wants, Savings: Math.max(0, budgetData.income - budgetData.spent_needs - budgetData.spent_wants) }
+                ];
+
+                return (
+                    <div className="space-y-6 animate-in">
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            {[
+                                { label: 'Monthly Income', val: budgetData.income, color: 'text-gray-900', icon: 'wallet' },
+                                { label: 'Spent So Far', val: budgetData.spent_needs + budgetData.spent_wants, color: 'text-rose-600', icon: 'trending-up' },
+                                { label: 'Remaining', val: budgetData.income - budgetData.spent_needs - budgetData.spent_wants, color: 'text-emerald-600', icon: 'banknote' },
+                                { label: 'Savings Goal', val: budgetData.savings_target, color: 'text-indigo-600', icon: 'target' }
+                            ].map((card, i) => (
+                                <div key={i} className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 relative overflow-hidden group">
+                                    <div className="relative z-10">
+                                        <p className="text-sm text-gray-500 font-medium mb-1">{card.label}</p>
+                                        <h2 className={`text-2xl font-bold ${card.color}`}>{formatINR(card.val)}</h2>
+                                    </div>
+                                    <i data-lucide={card.icon} className="absolute -right-4 -bottom-4 w-20 h-20 text-gray-50 opacity-10 group-hover:scale-110 transition-transform"></i>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
+                                <h3 className="text-lg font-bold mb-6 flex items-center gap-2">
+                                    <i data-lucide="pie-chart" className="w-5 h-5 text-indigo-600"></i>
+                                    Spending Structure
+                                </h3>
+                                <div className="h-[300px]">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <PieChart>
+                                            <Pie data={pieData} innerRadius={80} outerRadius={100} paddingAngle={5} dataKey="value">
+                                                {pieData.map((e, i) => <Cell key={i} fill={e.color} />)}
+                                            </Pie>
+                                            <Tooltip formatter={(v) => formatINR(v)} />
+                                            <Legend verticalAlign="bottom" height={36}/>
+                                        </PieChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </div>
+
+                            <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
+                                <h3 className="text-lg font-bold mb-6 flex items-center gap-2">
+                                    <i data-lucide="bar-chart" className="w-5 h-5 text-indigo-600"></i>
+                                    Target vs Actual
+                                </h3>
+                                <div className="h-[300px]">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart data={barData}>
+                                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                            <XAxis dataKey="name" axisLine={false} tickLine={false} />
+                                            <YAxis hide />
+                                            <Tooltip formatter={(v) => formatINR(v)} cursor={{fill: '#f8fafc'}} />
+                                            <Legend verticalAlign="top" align="right" />
+                                            <Bar dataKey="Needs" fill="#4f46e5" radius={[6, 6, 0, 0]} />
+                                            <Bar dataKey="Wants" fill="#f59e0b" radius={[6, 6, 0, 0]} />
+                                            <Bar dataKey="Savings" fill="#10b981" radius={[6, 6, 0, 0]} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="bg-indigo-600 text-white p-8 rounded-3xl shadow-xl shadow-indigo-100">
+                            <div className="flex flex-col md:flex-row items-center gap-8">
+                                <div className="bg-white/20 p-4 rounded-2xl backdrop-blur-md">
+                                    <i data-lucide="lightbulb" className="w-10 h-10"></i>
+                                </div>
+                                <div>
+                                    <h3 className="text-2xl font-bold mb-2">Smart Recommendation</h3>
+                                    <p className="text-indigo-100 text-lg">
+                                        You've spent <span className="font-bold text-white">{formatINR(budgetData.spent_wants)}</span> on Wants this month. 
+                                        {budgetData.spent_wants > budgetData.wants_target 
+                                            ? ` You are over your target by ${formatINR(budgetData.spent_wants - budgetData.wants_target)}. Consider cutting back on non-essentials.`
+                                            : " You're doing great! Keep it up to reach your savings goal."}
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            const TransactionsView = () => {
+                const [search, setSearch] = useState('');
+                const filtered = transactions.filter(t => t.description.toLowerCase().includes(search.toLowerCase()));
+
+                return (
+                    <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden animate-in">
+                        <div className="p-6 border-b border-gray-100 flex flex-col md:flex-row gap-4 justify-between items-center">
+                            <h3 className="text-xl font-bold">Transactions</h3>
+                            <div className="relative flex-1 md:w-64">
+                                <i data-lucide="search" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"></i>
+                                <input 
+                                    type="text" 
+                                    placeholder="Search transactions..."
+                                    className="pl-10 pr-4 py-2 bg-gray-50 border-none rounded-xl w-full focus:ring-2 focus:ring-indigo-500 outline-none"
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                />
+                            </div>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left">
+                                <thead className="bg-gray-50 text-gray-500 text-sm uppercase">
+                                    <tr>
+                                        <th className="px-6 py-4 font-semibold">Date</th>
+                                        <th className="px-6 py-4 font-semibold">Description</th>
+                                        <th className="px-6 py-4 font-semibold">Category</th>
+                                        <th className="px-6 py-4 font-semibold text-right">Amount</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100">
+                                    {filtered.map((t) => (
+                                        <tr key={t.id} className="hover:bg-gray-50/50 transition-colors">
+                                            <td className="px-6 py-4 text-sm text-gray-500 whitespace-nowrap">{t.date}</td>
+                                            <td className="px-6 py-4 font-medium">{t.description}</td>
+                                            <td className="px-6 py-4">
+                                                <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                                                    t.type === 'income' ? 'bg-emerald-100 text-emerald-700' :
+                                                    t.category === 'Needs' ? 'bg-blue-100 text-blue-700' :
+                                                    'bg-amber-100 text-amber-700'
+                                                }`}>
+                                                    {t.category}
+                                                </span>
+                                            </td>
+                                            <td className={`px-6 py-4 text-right font-bold ${t.type === 'income' ? 'text-emerald-600' : 'text-gray-900'}`}>
+                                                {formatINR(t.amount)}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                );
+            };
+
+            // --- Layout Rendering ---
+
+            if (view === 'home') return <div className="min-h-screen flex flex-col justify-center"><HomeView /></div>;
+            if (view === 'auth') return <div className="min-h-screen flex flex-col justify-center"><AuthView /></div>;
+
+            return (
+                <div className="min-h-screen flex flex-col md:flex-row bg-[#f8fafc]">
+                    <aside className="w-full md:w-72 glass border-r border-gray-100 flex flex-col p-6 sticky top-0 h-screen z-20">
+                        <div className="flex items-center gap-3 mb-10 px-2">
+                            <div className="bg-indigo-600 p-2 rounded-xl text-white">
+                                <i data-lucide="layout-dashboard" className="w-6 h-6"></i>
+                            </div>
+                            <h2 className="font-extrabold text-xl tracking-tight">INR Budget</h2>
+                        </div>
+                        
+                        <nav className="flex-1 space-y-2">
+                            <SidebarItem icon="bar-chart-3" label="Dashboard" active={view === 'dashboard'} onClick={() => setView('dashboard')} />
+                            <SidebarItem icon="list" label="Transactions" active={view === 'transactions'} onClick={() => setView('transactions')} />
+                        </nav>
+
+                        <div className="mt-auto space-y-4">
+                            <button 
+                                onClick={handleLogout}
+                                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-rose-600 hover:bg-rose-50 transition-all font-medium"
+                            >
+                                <i data-lucide="log-out" className="w-5 h-5"></i>
+                                Logout
+                            </button>
+                        </div>
+                    </aside>
+
+                    <main className="flex-1 p-6 md:p-10 overflow-y-auto max-h-screen">
+                        <header className="flex flex-col md:flex-row md:items-center justify-between mb-8 gap-4">
+                            <div>
+                                <h1 className="text-3xl font-bold text-gray-900 capitalize">{view}</h1>
+                                <p className="text-gray-500 mt-1">Manage your monthly salary and spending</p>
+                            </div>
+                            <div className="flex items-center gap-3">
+                                <label className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl cursor-pointer transition-all flex items-center gap-2 font-semibold shadow-lg shadow-indigo-100">
+                                    <i data-lucide="plus" className="w-4 h-4"></i>
+                                    New Statement
+                                    <input type="file" className="hidden" accept=".csv" onChange={handleFileUpload} />
+                                </label>
+                            </div>
+                        </header>
+
+                        {view === 'dashboard' && <DashboardView />}
+                        {view === 'transactions' && <TransactionsView />}
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
